@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package game;
+
+// Tên Go package output sẽ là "gamepb" trong folder "protocol/pb"
+// Đổi module path cho khớp go.mod của bạn.
+option go_package = "github.com/DANG-PH/game-service-go/internal/protocol/pb;gamepb";
+
+// =============================================================
+// CLIENT → SERVER  (tương đương 0x00 - 0x7F)
+// =============================================================
+
+// Tương đương: MsgHandshake (0x00)
+// Custom binary field order:
+//   uint16 protocolVersion | int32 userId | string token | string gameSessionId
+message Handshake {
+  uint32 protocol_version = 1;  // uint16 → dùng uint32, proto không có uint16
+  int32  user_id          = 2;
+  string token            = 3;
+  string game_session_id  = 4;
+}
+
+// Tương đương: MsgPlayerMove (0x01)
+// Toàn bộ field giữ nguyên — parity 100% với custom binary struct.
+// float → proto float (IEEE 754 32-bit, giống float32 Go)
+// int8 dir → sint32: proto không có int8, sint32 dùng zigzag encoding
+//   nên âm số nhỏ (-1, 1) vẫn gọn (1-2 bytes thay vì 5 bytes với int32).
+message PlayerMove {
+  string map_id            = 1;
+  float  x                 = 2;
+  float  y                 = 3;
+  uint32 trangthai         = 4;  // uint8 → uint32 (proto không có uint8)
+  sint32 dir               = 5;  // int8 → sint32 (zigzag, gọn cho -1/1)
+  string dau               = 6;
+  string than              = 7;
+  string chan_field        = 8;  // "chan" là reserved keyword trong Go → đổi tên field
+  float  time_cho_hien_bay = 9;
+  float  lech_dau_x        = 10;
+  float  lech_dau_y        = 11;
+  float  lech_than_x       = 12;
+  float  lech_than_y       = 13;
+  float  lech_chan_x       = 14;
+  float  lech_chan_y       = 15;
+  bool   dang_mang_van_bay = 16;
+  string ten_van_bay       = 17;
+  float  rong              = 18;
+  float  cao               = 19;
+  string avatar            = 20;
+}
+
+// =============================================================
+// SERVER → CLIENT  (tương đương 0x80 - 0xFF)
+// =============================================================
+
+// Tương đương: MsgHandshakeAck (0x80) — không có payload
+message HandshakeAck {}
+
+// Tương đương: MsgHandshakeNack (0x81)
+// NackReason enum thay cho các const uint8 rời rạc.
+// Ưu điểm: protoc validate giá trị, không thể gửi số tùy tiện.
+message HandshakeNack {
+  NackReason reason = 1;
+}
+
+enum NackReason {
+  NACK_REASON_UNSPECIFIED = 0;  // proto3 bắt buộc value 0
+  NACK_REASON_VERSION     = 1;  // NackReasonVersion  = 1
+  NACK_REASON_AUTH        = 2;  // NackReasonAuth     = 2
+  NACK_REASON_SESSION     = 3;  // NackReasonSession  = 3
+  NACK_REASON_INTERNAL    = 99; // NackReasonInternal = 99
+}
+
+// Tương đương: MsgPlayerSync (0x82)
+// Thêm user_id và server_time so với PlayerMove.
+message PlayerSync {
+  int32  user_id           = 1;
+  float  x                 = 2;
+  float  y                 = 3;
+  uint32 trangthai         = 4;
+  sint32 dir               = 5;
+  string dau               = 6;
+  string than              = 7;
+  string chan_field        = 8;
+  float  time_cho_hien_bay = 9;
+  float  lech_dau_x        = 10;
+  float  lech_dau_y        = 11;
+  float  lech_than_x       = 12;
+  float  lech_than_y       = 13;
+  float  lech_chan_x       = 14;
+  float  lech_chan_y       = 15;
+  bool   dang_mang_van_bay = 16;
+  string ten_van_bay       = 17;
+  float  rong              = 18;
+  float  cao               = 19;
+  string avatar            = 20;
+  int64  server_time       = 21;
+}
+
+// Tương đương: MsgPlayerSyncBatch (0x83)
+// repeated PlayerSync thay cho []PlayerSync + uint16 count.
+// Protobuf tự encode length của repeated field — không cần ghi count thủ công.
+message PlayerSyncBatch {
+  repeated PlayerSync players = 1;
+}
+
+// =============================================================
+// ENVELOPE — wrapper để biết loại message qua WebSocket
+// =============================================================
+// Custom binary dùng byte đầu làm msgType.
+// Protobuf không có built-in msgType, nên cần Envelope bao ngoài.
+// oneof đảm bảo chỉ 1 field được set mỗi lần — tương đương switch(msgType).
+//
+// Cách dùng:
+//   Gửi:  Envelope{ payload: { handshake: &Handshake{...} } }
+//   Nhận: switch msg.Payload.(type) { case *Envelope_Handshake: ... }
+message Envelope {
+  oneof payload {
+    // Client → Server
+    Handshake    handshake    = 1;
+    PlayerMove   player_move  = 2;
+
+    // Server → Client
+    HandshakeAck  handshake_ack  = 10;
+    HandshakeNack handshake_nack = 11;
+    PlayerSync    player_sync    = 12;
+    PlayerSyncBatch player_sync_batch = 13;
+  }
+}
